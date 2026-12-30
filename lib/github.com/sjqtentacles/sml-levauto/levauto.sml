@@ -1,71 +1,90 @@
 structure LevAuto :> LEVAUTO =
 struct
-  (* DP Levenshtein: O(m*n) time and space *)
+  (* DP Levenshtein: O(m*n) time. Only the previous row is ever read, so two
+     rows of n+1 cells are kept and swapped; a full matrix would overflow a
+     32-bit `int` index (and memory) for strings of a few ten thousand bytes. *)
   fun editDist s t =
     let
       val m = String.size s
       val n = String.size t
-      val dp = Array.array ((m + 1) * (n + 1), 0)
-      fun idx i j = i * (n + 1) + j
-      val () = List.app (fn i => Array.update (dp, idx i 0, i)) (List.tabulate (m + 1, fn i => i))
-      val () = List.app (fn j => Array.update (dp, idx 0 j, j)) (List.tabulate (n + 1, fn j => j))
-      val () =
-        List.app (fn i =>
-          List.app (fn j =>
-            let
-              val cost = if String.sub (s, i - 1) = String.sub (t, j - 1) then 0 else 1
-              val del = Array.sub (dp, idx (i - 1) j) + 1
-              val ins = Array.sub (dp, idx i (j - 1)) + 1
-              val sub = Array.sub (dp, idx (i - 1) (j - 1)) + cost
-            in
-              Array.update (dp, idx i j, Int.min (del, Int.min (ins, sub)))
-            end)
-          (List.tabulate (n, fn j => j + 1)))
-        (List.tabulate (m, fn i => i + 1))
+      fun rows (i, prev, cur) =
+        if i > m then Array.sub (prev, n)
+        else
+          let
+            val sc = String.sub (s, i - 1)
+            fun cols j =
+              if j > n then ()
+              else
+                let
+                  val cost = if sc = String.sub (t, j - 1) then 0 else 1
+                  val del = Array.sub (prev, j) + 1
+                  val ins = Array.sub (cur, j - 1) + 1
+                  val sub = Array.sub (prev, j - 1) + cost
+                in
+                  Array.update (cur, j, Int.min (del, Int.min (ins, sub)));
+                  cols (j + 1)
+                end
+          in
+            Array.update (cur, 0, i);
+            cols 1;
+            rows (i + 1, cur, prev)
+          end
     in
-      Array.sub (dp, idx m n)
+      rows (1, Array.tabulate (n + 1, fn j => j), Array.array (n + 1, 0))
     end
 
-  (* Optimal string alignment (restricted Damerau-Levenshtein). *)
+  (* Optimal string alignment (restricted Damerau-Levenshtein). As `editDist`,
+     with a third row because a swap reads the row before the previous one. *)
   fun damerau s t =
     let
       val m = String.size s
       val n = String.size t
-      val dp = Array.array ((m + 1) * (n + 1), 0)
-      fun idx i j = i * (n + 1) + j
-      fun get i j = Array.sub (dp, idx i j)
-      fun set i j v = Array.update (dp, idx i j, v)
-      val () = List.app (fn i => set i 0 i) (List.tabulate (m + 1, fn i => i))
-      val () = List.app (fn j => set 0 j j) (List.tabulate (n + 1, fn j => j))
-      val () =
-        List.app (fn i =>
-          List.app (fn j =>
-            let
-              val sc = String.sub (s, i - 1)
-              val tc = String.sub (t, j - 1)
-              val cost = if sc = tc then 0 else 1
-              val base = Int.min (get (i-1) j + 1,
-                          Int.min (get i (j-1) + 1, get (i-1) (j-1) + cost))
-              val withSwap =
-                if i > 1 andalso j > 1
-                   andalso sc = String.sub (t, j - 2)
-                   andalso String.sub (s, i - 2) = tc
-                then Int.min (base, get (i-2) (j-2) + 1)
-                else base
-            in set i j withSwap end)
-          (List.tabulate (n, fn j => j + 1)))
-        (List.tabulate (m, fn i => i + 1))
-    in get m n end
+      fun rows (i, prev2, prev, cur) =
+        if i > m then Array.sub (prev, n)
+        else
+          let
+            val sc = String.sub (s, i - 1)
+            fun cols j =
+              if j > n then ()
+              else
+                let
+                  val tc = String.sub (t, j - 1)
+                  val cost = if sc = tc then 0 else 1
+                  val base = Int.min (Array.sub (prev, j) + 1,
+                              Int.min (Array.sub (cur, j - 1) + 1,
+                                       Array.sub (prev, j - 1) + cost))
+                  val withSwap =
+                    if i > 1 andalso j > 1
+                       andalso sc = String.sub (t, j - 2)
+                       andalso String.sub (s, i - 2) = tc
+                    then Int.min (base, Array.sub (prev2, j - 2) + 1)
+                    else base
+                in
+                  Array.update (cur, j, withSwap);
+                  cols (j + 1)
+                end
+          in
+            Array.update (cur, 0, i);
+            cols 1;
+            rows (i + 1, prev, cur, prev2)
+          end
+    in
+      rows (1, Array.array (n + 1, 0), Array.tabulate (n + 1, fn j => j),
+            Array.array (n + 1, 0))
+    end
 
   (* Bounded Levenshtein with early abandonment: rolling two-row DP; if the
      minimum of a completed row exceeds k, no completion can be <= k, so we
      stop and return k+1. *)
   fun editDistUpTo k s t =
-    if k < 0 then (if s = t then 0 else 1)  (* degenerate; treat like uncapped sign *)
+    if k < 0 then k + 1   (* every distance is >= 0, so min(dist, k+1) = k+1 *)
     else
     let
       val m = String.size s
       val n = String.size t
+      (* no distance exceeds the longer length, so a larger k changes nothing;
+         lowering it first keeps k + 1 from overflowing *)
+      val k = Int.min (k, Int.max (m, n))
       val cap = k + 1
       (* if the length difference alone exceeds k, distance > k *)
     in

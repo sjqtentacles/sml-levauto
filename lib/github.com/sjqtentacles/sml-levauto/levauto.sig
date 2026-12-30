@@ -11,7 +11,8 @@ sig
   (* Levenshtein distance capped at `k`: returns min(editDist a b, k+1), so a
      result <= k means "within k" and k+1 means "further than k". Uses a banded
      DP that abandons rows once every cell exceeds k, so it is cheap for small
-     k. *)
+     k. Any `k` is allowed: the largest int means "no limit", and a negative `k`
+     yields k+1, as no distance is within it. *)
   val editDistUpTo : int -> string -> string -> int
 
   (* Within edit distance `k` (uses the bounded distance). *)
